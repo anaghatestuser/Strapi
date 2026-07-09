@@ -1,9 +1,9 @@
+/** @import { Core } from '@strapi/strapi' */
+
 const path = require('path');
 
 module.exports = ({ env }) => {
-  /**
-   * @type {import('@strapi/strapi').Core.Config.Database<'sqlite'>['connection']}
-   */
+  /** @type {Core.Config.Database<'sqlite'>['connection']} */
   const connection = {
     client: 'sqlite',
     connection: {

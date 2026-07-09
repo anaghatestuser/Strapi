@@ -1,4 +1,7 @@
-export type ClientKind = 'mysql' | 'postgres' | 'sqlite';
+// eslint-disable-next-line @typescript-eslint/no-namespace
+export namespace Database {
+  export type ClientKind = 'mysql' | 'postgres' | 'sqlite';
+}
 
 type SSLConfig = {
   rejectUnauthorized?: boolean;
@@ -33,13 +36,13 @@ type SharedConnection = {
   timezone?: string;
 };
 
-type Connection<TClient extends ClientKind> = {
+type Connection<TClient extends Database.ClientKind> = {
   mysql: SharedConnection;
   postgres: SharedConnection & { schema?: string };
   sqlite: { filename: string };
 }[TClient] & { [key: string]: unknown };
 
-type SharedDatabaseConnection<TClient extends ClientKind> = {
+type SharedDatabaseConnection<TClient extends Database.ClientKind> = {
   client: TClient;
   connection: Connection<TClient>;
   debug?: boolean;
@@ -47,13 +50,13 @@ type SharedDatabaseConnection<TClient extends ClientKind> = {
   acquireConnectionTimeout?: number;
 };
 
-type DatabaseConnection<TClient extends ClientKind> = {
+type DatabaseConnection<TClient extends Database.ClientKind> = {
   mysql: SharedDatabaseConnection<'mysql'>;
   postgres: SharedDatabaseConnection<'postgres'>;
   sqlite: SharedDatabaseConnection<'sqlite'> & { useNullAsDefault?: boolean };
 }[TClient] & { [key: string]: unknown };
 
-export interface Database<TClient extends ClientKind = ClientKind> {
+export interface Database<TClient extends Database.ClientKind = Database.ClientKind> {
   connection: DatabaseConnection<TClient>;
   settings?: {
     forceMigration?: boolean;

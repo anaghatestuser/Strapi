@@ -7,8 +7,14 @@ const clientMap = {
   postgres: 'pg',
 };
 
+type ClientKind = keyof typeof clientMap;
+
+export function isDatabaseClient(client: unknown): client is ClientKind {
+  return (client as string) in clientMap;
+}
+
 function isClientValid(config: { client?: unknown }): config is { client: keyof typeof clientMap } {
-  return Object.keys(clientMap).includes(config.client as string);
+  return isDatabaseClient(config.client);
 }
 
 export const createConnection = (userConfig: Knex.Config, strapiConfig?: Partial<Knex.Config>) => {

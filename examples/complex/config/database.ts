@@ -1,9 +1,16 @@
 import type { Core } from '@strapi/strapi';
+import { isDatabaseClient } from '@strapi/database';
 
 export default ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Database => {
-  const client = env.oneOf('DATABASE_CLIENT', ['postgres', 'mysql', 'sqlite'], 'postgres');
+  const client = env('DATABASE_CLIENT', 'postgres');
 
-  const connections: Record<typeof client, Core.Config.Database['connection']> = {
+  if (!isDatabaseClient(client)) {
+    throw new Error(
+      `Unsupported DATABASE_CLIENT: ${client}. Use "postgres", "mysql", or "sqlite".`
+    );
+  }
+
+  const connections: Record<Core.Config.Database.ClientKind, Core.Config.Database['connection']> = {
     mysql: {
       client: 'mysql',
       connection: {
