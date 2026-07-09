@@ -1,10 +1,10 @@
 import type { Core } from '@strapi/strapi';
-import { isDatabaseClient } from '@strapi/database';
+import { isDatabaseClientKind } from '@strapi/database';
 
 export default ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Database => {
   const client = env('DATABASE_CLIENT', 'postgres');
 
-  if (!isDatabaseClient(client)) {
+  if (!isDatabaseClientKind(client)) {
     throw new Error(
       `Unsupported DATABASE_CLIENT: ${client}. Use "postgres", "mysql", or "sqlite".`
     );

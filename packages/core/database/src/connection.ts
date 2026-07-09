@@ -9,12 +9,12 @@ const clientMap = {
 
 type ClientKind = keyof typeof clientMap;
 
-export function isDatabaseClient(client: unknown): client is ClientKind {
+export function isDatabaseClientKind(client: unknown): client is ClientKind {
   return (client as string) in clientMap;
 }
 
 function isClientValid(config: { client?: unknown }): config is { client: keyof typeof clientMap } {
-  return isDatabaseClient(config.client);
+  return isDatabaseClientKind(config.client);
 }
 
 export const createConnection = (userConfig: Knex.Config, strapiConfig?: Partial<Knex.Config>) => {

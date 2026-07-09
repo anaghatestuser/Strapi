@@ -1,12 +1,12 @@
 /** @import { Core } from '@strapi/strapi' */
 
 const path = require('path');
-const { isDatabaseClient } = require('@strapi/database');
+const { isDatabaseClientKind } = require('@strapi/database');
 
 module.exports = ({ env }) => {
   const client = env('DATABASE_CLIENT', 'sqlite');
 
-  if (!isDatabaseClient(client)) {
+  if (!isDatabaseClientKind(client)) {
     throw new Error(
       `Unsupported DATABASE_CLIENT: ${client}. Use "postgres", "mysql", or "sqlite".`
     );
