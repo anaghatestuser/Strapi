@@ -1,12 +1,73 @@
 import type { Knex } from 'knex';
 import { clone, isNil } from 'lodash/fp';
-import type { Core } from '@strapi/types';
+import type { Core, UID } from '@strapi/types';
 
 import { ILink } from '../../types';
 
 // TODO: Remove any types when we'll have types for DB metadata
 
-export const createLinkQuery = (strapi: Core.Strapi, trx?: Knex.Transaction) => {
+const getMetadataTableName = (strapi: Core.Strapi, uid: string) => {
+  const metadata = strapi.db.metadata.get(uid);
+
+  if (!metadata) {
+    throw new Error(`No metadata found for ${uid}`);
+  }
+
+  return metadata.tableName;
+};
+
+const entityExists = async (
+  strapi: Core.Strapi,
+  uid: string,
+  ref: number | string | null | undefined
+) => {
+  if (ref == null) {
+    return false;
+  }
+
+  const where = typeof ref === 'number' ? { id: ref } : { documentId: ref };
+
+  const entry = await strapi.db.query(uid as UID.Schema).findOne({ select: ['id'], where });
+
+  return entry != null;
+};
+
+const linkReferencesExistingEntities = async (strapi: Core.Strapi, link: ILink) => {
+  const leftExists = await entityExists(strapi, link.left.type, link.left.ref);
+  const rightExists = await entityExists(strapi, link.right.type, link.right.ref);
+
+  return leftExists && rightExists;
+};
+
+export interface LinkQueryOptions {
+  onOrphanedLink?: (link: ILink) => void;
+}
+
+const yieldLinkIfEntitiesExist = async (
+  strapi: Core.Strapi,
+  link: ILink,
+  onOrphanedLink?: (link: ILink) => void
+) => {
+  if (await linkReferencesExistingEntities(strapi, link)) {
+    return link;
+  }
+
+  onOrphanedLink?.(link);
+  return null;
+};
+
+const aliasColumn = (tableAlias: string, column: string) => `${tableAlias}.${column}`;
+
+const selectAliasedColumns = (tableAlias: string, columns: string[]) =>
+  columns.map((column) => ({ [column]: aliasColumn(tableAlias, column) }));
+
+export const createLinkQuery = (
+  strapi: Core.Strapi,
+  trx?: Knex.Transaction,
+  options?: LinkQueryOptions
+) => {
+  const { onOrphanedLink } = options ?? {};
+
   const query = () => {
     const { connection } = strapi.db;
 
@@ -38,11 +99,54 @@ export const createLinkQuery = (strapi: Core.Strapi, trx?: Knex.Transaction) => 
       // TODO: handle manyToOne joinColumn
       if (attribute.joinColumn) {
         const joinColumnName: string = attribute.joinColumn.name;
+        const referencedColumn = attribute.joinColumn.referencedColumn ?? 'id';
+        const ownerAlias = 'owner';
+        const targetAlias = 'target';
+        const ownerTable = addSchema(metadata.tableName);
+        const targetTable = addSchema(getMetadataTableName(strapi, target));
+        const targetReferencedColumn = aliasColumn(targetAlias, referencedColumn);
+
+        if (onOrphanedLink) {
+          const orphanQb = connection
+            .queryBuilder()
+            .select(`${ownerAlias}.id`, `${ownerAlias}.${joinColumnName} as ${joinColumnName}`)
+            .from({ [ownerAlias]: ownerTable })
+            .leftJoin(
+              { [targetAlias]: targetTable },
+              aliasColumn(ownerAlias, joinColumnName),
+              targetReferencedColumn
+            )
+            .whereNotNull(aliasColumn(ownerAlias, joinColumnName))
+            .whereNull(targetReferencedColumn);
+
+          if (trx) {
+            orphanQb.transacting(trx);
+          }
+
+          const orphanedEntries = await orphanQb;
+
+          for (const entry of orphanedEntries) {
+            const ref = entry[joinColumnName];
+
+            onOrphanedLink({
+              kind,
+              relation,
+              left: { type: uid, ref: entry.id, field: fieldName },
+              right: { type: target, ref },
+            });
+          }
+        }
 
         const qb = connection
           .queryBuilder()
-          .select('id', joinColumnName)
-          .from(addSchema(metadata.tableName));
+          .select(`${ownerAlias}.id`, `${ownerAlias}.${joinColumnName} as ${joinColumnName}`)
+          .from({ [ownerAlias]: ownerTable })
+          .innerJoin(
+            { [targetAlias]: targetTable },
+            aliasColumn(ownerAlias, joinColumnName),
+            targetReferencedColumn
+          )
+          .whereNotNull(aliasColumn(ownerAlias, joinColumnName));
 
         if (trx) {
           qb.transacting(trx);
@@ -54,14 +158,12 @@ export const createLinkQuery = (strapi: Core.Strapi, trx?: Knex.Transaction) => 
         for (const entry of entries) {
           const ref = entry[joinColumnName];
 
-          if (ref !== null) {
-            yield {
-              kind,
-              relation,
-              left: { type: uid, ref: entry.id, field: fieldName },
-              right: { type: target, ref },
-            };
-          }
+          yield {
+            kind,
+            relation,
+            left: { type: uid, ref: entry.id, field: fieldName },
+            right: { type: target, ref },
+          };
         }
       }
 
@@ -105,6 +207,111 @@ export const createLinkQuery = (strapi: Core.Strapi, trx?: Knex.Transaction) => 
           if (inverseOrderColumnName) {
             columns.right.order = inverseOrderColumnName as string;
           }
+
+          const joinAlias = 'join';
+          const leftAlias = 'left';
+          const rightAlias = 'right';
+          const joinTable = addSchema(name);
+          const leftTable = addSchema(metadata.tableName);
+          const rightTable = addSchema(getMetadataTableName(strapi, attribute.target));
+          const leftReferencedColumn = aliasColumn(leftAlias, joinColumn.referencedColumn ?? 'id');
+          const rightReferencedColumn = aliasColumn(
+            rightAlias,
+            inverseJoinColumn.referencedColumn ?? 'id'
+          );
+
+          const validColumns = [
+            columns.left.ref,
+            columns.left.order,
+            columns.right.ref,
+            columns.right.order,
+          ].filter((column: string | null | undefined) => !isNil(column)) as string[];
+
+          const buildJoinTableLink = (entry: Record<string, unknown>): ILink => {
+            const linkLeft: Partial<ILink['left']> = { type: uid, field: fieldName };
+            const linkRight: Partial<ILink['right']> = {
+              type: attribute.target,
+              field: attribute.inversedBy,
+            };
+
+            if (columns.left.ref) {
+              linkLeft.ref = entry[columns.left.ref] as number;
+            }
+
+            if (columns.right.ref) {
+              linkRight.ref = entry[columns.right.ref] as number;
+            }
+
+            if (columns.left.order) {
+              linkLeft.pos = entry[columns.left.order] as number;
+            }
+
+            if (columns.right.order) {
+              linkRight.pos = entry[columns.right.order] as number;
+            }
+
+            return {
+              kind,
+              relation,
+              left: clone(linkLeft as ILink['left']),
+              right: clone(linkRight as ILink['right']),
+            };
+          };
+
+          if (onOrphanedLink) {
+            const orphanQb = connection
+              .queryBuilder()
+              .select(selectAliasedColumns(joinAlias, validColumns))
+              .from({ [joinAlias]: joinTable })
+              .leftJoin(
+                { [leftAlias]: leftTable },
+                aliasColumn(joinAlias, joinColumn.name),
+                leftReferencedColumn
+              )
+              .leftJoin(
+                { [rightAlias]: rightTable },
+                aliasColumn(joinAlias, inverseJoinColumn.name),
+                rightReferencedColumn
+              )
+              .where((builder) => {
+                builder.whereNull(leftReferencedColumn).orWhereNull(rightReferencedColumn);
+              });
+
+            if (trx) {
+              orphanQb.transacting(trx);
+            }
+
+            const orphanedEntries = await orphanQb;
+
+            for (const entry of orphanedEntries) {
+              onOrphanedLink(buildJoinTableLink(entry));
+            }
+          }
+
+          const qb = connection
+            .queryBuilder()
+            .select(selectAliasedColumns(joinAlias, validColumns))
+            .from({ [joinAlias]: joinTable })
+            .innerJoin(
+              { [leftAlias]: leftTable },
+              aliasColumn(joinAlias, joinColumn.name),
+              leftReferencedColumn
+            )
+            .innerJoin(
+              { [rightAlias]: rightTable },
+              aliasColumn(joinAlias, inverseJoinColumn.name),
+              rightReferencedColumn
+            );
+
+          if (trx) {
+            qb.transacting(trx);
+          }
+
+          const entries = await qb;
+
+          for (const entry of entries) {
+            yield buildJoinTableLink(entry);
+          }
         }
 
         if (kind === 'relation.morph') {
@@ -114,61 +321,63 @@ export const createLinkQuery = (strapi: Core.Strapi, trx?: Knex.Transaction) => 
           columns.right.type = morphColumn.typeColumn.name;
           columns.right.field = 'field';
           columns.right.order = 'order';
-        }
 
-        const validColumns = [
-          // Left
-          columns.left.ref,
-          columns.left.order,
-          // Right
-          columns.right.ref,
-          columns.right.type,
-          columns.right.field,
-          columns.right.order,
-        ].filter((column: string | null | undefined) => !isNil(column));
+          const validColumns = [
+            columns.left.ref,
+            columns.left.order,
+            columns.right.ref,
+            columns.right.type,
+            columns.right.field,
+            columns.right.order,
+          ].filter((column: string | null | undefined) => !isNil(column));
 
-        qb.select(validColumns);
+          qb.select(validColumns);
 
-        if (trx) {
-          qb.transacting(trx);
-        }
-
-        // TODO: stream the query to improve performances
-        const entries = await qb;
-
-        for (const entry of entries) {
-          if (columns.left.ref) {
-            left.ref = entry[columns.left.ref];
+          if (trx) {
+            qb.transacting(trx);
           }
 
-          if (columns.right.ref) {
-            right.ref = entry[columns.right.ref];
+          // TODO: stream the query to improve performances
+          const entries = await qb;
+
+          for (const entry of entries) {
+            if (columns.left.ref) {
+              left.ref = entry[columns.left.ref];
+            }
+
+            if (columns.right.ref) {
+              right.ref = entry[columns.right.ref];
+            }
+
+            if (columns.left.order) {
+              left.pos = entry[columns.left.order as string];
+            }
+
+            if (columns.right.order) {
+              right.pos = entry[columns.right.order as string];
+            }
+
+            if (columns.right.type) {
+              right.type = entry[columns.right.type as string];
+            }
+
+            if (columns.right.field) {
+              right.field = entry[columns.right.field as string];
+            }
+
+            const link: ILink = {
+              kind,
+              relation,
+              left: clone(left as ILink['left']),
+              right: clone(right as ILink['right']),
+            };
+
+            const validLink = await yieldLinkIfEntitiesExist(strapi, link, onOrphanedLink);
+
+            if (validLink) {
+              yield validLink;
+            }
           }
-
-          if (columns.left.order) {
-            left.pos = entry[columns.left.order as string];
-          }
-
-          if (columns.right.order) {
-            right.pos = entry[columns.right.order as string];
-          }
-
-          if (columns.right.type) {
-            right.type = entry[columns.right.type as string];
-          }
-
-          if (columns.right.field) {
-            right.field = entry[columns.right.field as string];
-          }
-
-          const link: ILink = {
-            kind,
-            relation,
-            left: clone(left as ILink['left']),
-            right: clone(right as ILink['right']),
-          };
-
-          yield link;
         }
       }
 
@@ -191,12 +400,18 @@ export const createLinkQuery = (strapi: Core.Strapi, trx?: Knex.Transaction) => 
         for (const entry of entries) {
           const ref = entry[idColumn.name];
 
-          yield {
+          const link = {
             kind,
             relation,
             left: { type: uid, ref: entry.id, field: fieldName },
             right: { type: entry[typeColumn.name], ref },
           };
+
+          const validLink = await yieldLinkIfEntitiesExist(strapi, link, onOrphanedLink);
+
+          if (validLink) {
+            yield validLink;
+          }
         }
       }
     }
