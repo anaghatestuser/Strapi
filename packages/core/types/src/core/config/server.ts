@@ -1,4 +1,6 @@
 import type { winston } from '@strapi/logger';
+import type { OpenAPI } from './openapi';
+import type { CronTasks } from '../../modules/cron';
 
 export interface App {
   keys: string[];
@@ -6,15 +8,23 @@ export interface App {
 
 export interface Cron {
   enabled?: boolean;
-  tasks?: object;
+  tasks?: CronTasks;
 }
 
 export interface Dirs {
   public?: string;
 }
 
+export interface LoggerConfig extends winston.LoggerOptions {
+  level?: string;
+  [key: string]: unknown;
+}
+
 export interface Logger {
-  config?: winston.LoggerOptions | undefined;
+  /**
+   * Winston logger options merged into the Strapi logger at startup.
+   */
+  config?: LoggerConfig;
   updates?:
     | {
         enabled?: boolean;
@@ -31,11 +41,20 @@ export interface ServerTransfer {
   remote?:
     | {
         enabled?: boolean;
+        /**
+         * Max milliseconds without forward progress while pulling assets from a remote instance
+         * (`strapi transfer --from …`). Maps to the remote source provider stall timeout.
+         * Omit to use the package default (typically several minutes for large files over JSON/WS).
+         */
+        assetIdleTimeoutMs?: number;
       }
     | undefined;
 }
 
 export interface ServerAdmin {
+  /**
+   * @deprecated Use `admin.autoOpen` in `config/admin.ts` instead. Ignored at runtime; a startup warning is logged if set.
+   */
   autoOpen?: boolean;
 }
 
@@ -62,6 +81,14 @@ export interface Http {
   [key: string]: unknown;
 }
 
+export interface McpConfig {
+  enabled?: boolean;
+  /** Maximum time (ms) to wait for the MCP transport connection. Defaults to 5 000. */
+  connectTimeoutMs?: number;
+  /** Maximum time (ms) to wait for a single MCP request to complete. Defaults to 60 000. */
+  requestTimeoutMs?: number;
+}
+
 export interface Server {
   // required
   host: string;
@@ -70,16 +97,27 @@ export interface Server {
 
   // optional
   socket?: string | number;
+  /**
+   * @deprecated Not read by Strapi. Reserved for backward compatibility in config files.
+   */
   emitErrors?: boolean;
   url?: string;
   absoluteUrl?: string;
   proxy?: boolean | Proxy;
+  /**
+   * @deprecated Use `server.proxy.global` instead. Ignored at runtime; a startup warning is logged if set.
+   */
   globalProxy?: string;
   cron?: Cron;
   dirs?: Dirs;
   logger?: Logger;
   transfer?: ServerTransfer;
+  /**
+   * @deprecated Use `admin.autoOpen` in `config/admin.ts` instead.
+   */
   admin?: ServerAdmin;
+  openapi?: OpenAPI;
   webhooks?: Webhooks;
   http?: Http;
+  mcp?: McpConfig;
 }

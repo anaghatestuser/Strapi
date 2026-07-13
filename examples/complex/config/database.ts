@@ -1,6 +1,6 @@
 import type { Core } from '@strapi/strapi';
 
-const databaseConfig = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Database => {
+export default ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Database => {
   const client = env('DATABASE_CLIENT', 'postgres');
 
   const connections: Record<string, Core.Config.Database['connection']> = {
@@ -44,18 +44,27 @@ const databaseConfig = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.D
       },
       pool: { min: env.int('DATABASE_POOL_MIN', 2), max: env.int('DATABASE_POOL_MAX', 10) },
     },
+    sqlite: {
+      connection: {
+        filename: env('DATABASE_FILENAME', '.tmp/data.db'),
+      },
+      useNullAsDefault: true,
+    },
   };
 
-  if (!connections[client]) {
-    throw new Error(`Unsupported DATABASE_CLIENT: ${client}. Use "postgres" or "mysql".`);
+  if (!(client in connections)) {
+    throw new Error(
+      `Unsupported DATABASE_CLIENT: ${client}. Use "postgres", "mysql", or "sqlite".`
+    );
   }
+
+  type DatabaseClient = keyof typeof connections;
 
   return {
     connection: {
-      ...connections[client],
+      client: client as DatabaseClient,
+      ...connections[client as DatabaseClient],
       acquireConnectionTimeout: env.int('DATABASE_CONNECTION_TIMEOUT', 60000),
     },
-  };
+  } as Core.Config.Database;
 };
-
-export default databaseConfig;

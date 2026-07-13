@@ -6,6 +6,11 @@ const serverConfig = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Ser
   app: {
     keys: env.array('APP_KEYS', ['toBeModified1', 'toBeModified2']),
   },
+  transfer: {
+    remote: {
+      enabled: true,
+    },
+  },
 });
 
 export default serverConfig;

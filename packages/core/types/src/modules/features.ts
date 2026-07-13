@@ -1,8 +1,5 @@
-import type { Features } from '../core/config';
+import type { Features } from '../core/config/features';
 
-/**
- * @deprecated use {@link Features} instead
- */
 export type FeaturesConfig = Features;
 
 export interface FeaturesService {
